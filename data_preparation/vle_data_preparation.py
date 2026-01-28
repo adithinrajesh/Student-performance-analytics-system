@@ -16,8 +16,6 @@ def vle_data_preparation(vle: pd.DataFrame, courses: pd.DataFrame) -> pd.DataFra
     vle["day_to"] = vle["day_to"].fillna(vle["module_presentation_length"])
     vle = vle.drop(columns="module_presentation_length")
     categorical_cols = [
-        "code_module",
-        "code_presentation",
         "activity_type"
     ]
     vle = one_hot_encoded_df(vle, categorical_cols)

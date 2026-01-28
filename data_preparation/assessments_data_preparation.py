@@ -19,8 +19,6 @@ def assessments_data_preparation(assessments: pd.DataFrame, courses: pd.DataFram
     if assessments_sanity_check(assessments):
         # One-hot encode categorical variables
         categorical_cols = [
-            "code_module",
-            "code_presentation",
             "assessment_type"
         ]
         assessments = one_hot_encoded_df(assessments, categorical_cols)
