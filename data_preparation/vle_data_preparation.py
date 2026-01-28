@@ -13,7 +13,7 @@ def vle_data_preparation(vle: pd.DataFrame, courses: pd.DataFrame) -> pd.DataFra
         on=["code_module", "code_presentation"],
         how="left"
     )
-    vle["day_to"] = vle["module_presentation_length"]
+    vle["day_to"] = vle["day_to"].fillna(vle["module_presentation_length"])
     vle = vle.drop(columns="module_presentation_length")
     categorical_cols = [
         "code_module",
