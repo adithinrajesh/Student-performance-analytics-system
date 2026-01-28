@@ -1,0 +1,2 @@
+*.csv text
+anonymisedData/studentVle.csv filter=lfs diff=lfs merge=lfs -text
