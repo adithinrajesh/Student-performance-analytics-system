@@ -1,5 +1,5 @@
 import pandas as pd
-from preperation.master_prep import load_csv, displayInfo
+from master_prep import load_csv, displayInfo
 
 # Ibrar
 def assessments_prep():

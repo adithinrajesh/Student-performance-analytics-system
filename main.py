@@ -1,4 +1,4 @@
-from preperation.main_prep import (
+from data_preparation.main_prep import (
     assessments_prep,
     courses_prep,
     student_assessment_prep,

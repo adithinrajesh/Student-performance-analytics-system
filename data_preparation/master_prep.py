@@ -4,7 +4,7 @@ import os
 def load_csv(filename: str) -> pd.DataFrame:
     # EDIT THIS - depending on where we store the data
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    dataset_path = os.path.join(base_dir, "anonymisedData", filename)
+    dataset_path = os.path.join(base_dir, "data", filename)
     
     # Ensure data file exists
     if not os.path.exists(dataset_path):
