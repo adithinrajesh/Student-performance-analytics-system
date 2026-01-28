@@ -5,10 +5,7 @@ import seaborn as sns
 from preperation.master_prep import (
     load_csv,
     displayInfo,
-    export_dataframe_to_csv,
-    standardise_column,
-    normalise_column,
-    split_train_test)
+    export_dataframe_to_csv)
 
 column_listSA = [
     'id_assessment',
@@ -17,15 +14,6 @@ column_listSA = [
     'is_banked',
     'score',
 ]
-
-# Ibrar
-def assessments_prep():
-    df = load_csv('assessments.csv')
-    displayInfo(df)
-
-def courses_prep():
-    df = load_csv('courses.csv')
-    displayInfo(df)
 
 def student_assessment_prep():
     df = load_csv('studentAssessment.csv')
@@ -40,7 +28,7 @@ def student_assessment_prep():
     # Drop outliers for Date Submitted
     df = df[df["date_submitted"] <= 350]
 
-    export_dataframe_to_csv(df, 'studentAssessmentClean.csv')
+    export_dataframe_to_csv(df, 'studentAssessment_preprocessed.csv')
 
 
     #train_df, test_df = split_train_test(df)
@@ -53,29 +41,6 @@ def student_assessment_prep():
     #test_df = standardise_column(df, 'score')
     #test_df = standardise_column(df, 'date_submitted')
     #export_dataframe_to_csv(test_df, 'studentAssessmentCleanTest.csv')
-
-
-# Adithi
-def student_info_prep():
-    df = load_csv('student_info.csv')
-    displayInfo(df)
-
-def student_registration_prep():
-    df = load_csv('student_registration.csv')
-    displayInfo(df)
-
-# Saad
-def student_vle_prep():
-    df = load_csv('student_vle.csv')
-    displayInfo(df)
-
-def vle_prep():
-    df = load_csv('vle.csv')
-    displayInfo(df)
-
-
-
-
 
 
 def student_assessment_visualisations(df: pd.DataFrame):
