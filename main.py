@@ -9,4 +9,4 @@ from preperation.main_prep import (
 )
 
 if __name__ == "__main__":
-    assessments_prep()
+    student_assessment_prep()
