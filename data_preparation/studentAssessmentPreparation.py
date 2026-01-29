@@ -2,33 +2,39 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from preperation.master_prep import (
-    load_csv,
-    displayInfo,
-    export_dataframe_to_csv)
 
-column_listSA = [
-    'id_assessment',
-    'id_student',
-    'date_submitted',
-    'is_banked',
-    'score',
-]
 
-def student_assessment_prep():
-    df = load_csv('studentAssessment.csv')
+def student_assessment_prep(studentAssessment: pd.DataFrame) -> pd.DataFrame:
+    column_listSA = [
+        'id_assessment',
+        'id_student',
+        'date_submitted',
+        'is_banked',
+        'score',
+    ]
+
+    print("\nMissing values before drop per column:")
+    print(studentAssessment.isnull().sum())
 
     # Convert columns to numeric   
-    df[column_listSA] = df[column_listSA].apply(pd.to_numeric, errors='coerce')
+    studentAssessment[column_listSA] = studentAssessment[column_listSA].apply(pd.to_numeric, errors='coerce')
+
+    # Remove rows with is_banked == 1 and remove is_banked column
+    studentAssessment = studentAssessment[studentAssessment["is_banked"] == 0]
+    studentAssessment = studentAssessment.drop(columns=["is_banked"])
 
     # Remove duplicate rows if applicable
-    df = df.drop_duplicates()
-    displayInfo(df)
+    studentAssessment = studentAssessment.drop_duplicates()
+
+    df = studentAssessment.dropna(subset=['score'])  # Remove rows with missing scores
+
+    print("\nMissing values after drop per column:")
+    print(df.isnull().sum())
 
     # Drop outliers for Date Submitted
-    df = df[df["date_submitted"] <= 350]
+    studentAssessment = studentAssessment[studentAssessment["date_submitted"] <= 350]
 
-    export_dataframe_to_csv(df, 'studentAssessment_preprocessed.csv')
+    return studentAssessment
 
 
     #train_df, test_df = split_train_test(df)
@@ -75,3 +81,9 @@ def student_assessment_visualisations(df: pd.DataFrame):
     sns.boxplot(x=df["score"])
     plt.title("Score Distribution")
     plt.show()
+
+if __name__ == "__main__":
+    studentAssessment = pd.read_csv('../data/raw_data/studentAssessment.csv')
+    #student_assessment_visualisations(studentAssessment)
+    studentAssessment_preprocessed = student_assessment_prep(studentAssessment)
+    studentAssessment_preprocessed.to_csv('../data/preprocessed_data/studentAssessment_preprocessed.csv', index=False)
