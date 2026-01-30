@@ -1,3 +1,5 @@
-*.csv filter=lfs diff=lfs merge=lfs -text
+# Large raw dataset (must remain in Git LFS)
 anonymisedData/studentVle.csv filter=lfs diff=lfs merge=lfs -text
+
+# Large preprocessed dataset (must remain in Git LFS)
 data/preprocessed_data/studentVle_preprocessed.csv filter=lfs diff=lfs merge=lfs -text
