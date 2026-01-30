@@ -10,7 +10,6 @@ Generates 4 CSV files:
 import pandas as pd
 import numpy as np
 from pathlib import Path
-from sklearn.preprocessing import StandardScaler
 import warnings
 warnings.filterwarnings('ignore')
 
@@ -111,6 +110,14 @@ def compute_vle_features(max_day=None):
         how='left'
     )
     
+    # CRITICAL FIX: Merge with studentRegistration to get registration dates
+    # This is required to correctly compute days_to_first_vle_access
+    vle_data = vle_data.merge(
+        student_reg[['code_module', 'code_presentation', 'id_student', 'date_registration']],
+        on=['code_module', 'code_presentation', 'id_student'],
+        how='left'
+    )
+    
     features_list = []
     
     for (module, presentation, student), group in vle_data.groupby(['code_module', 'code_presentation', 'id_student']):
@@ -120,6 +127,9 @@ def compute_vle_features(max_day=None):
             'id_student': student
         }
         
+        # Get registration date for this student
+        reg_date = group['date_registration'].iloc[0] if len(group) > 0 else 0
+        
         if len(group) == 0:
             # No activity - all zeros
             feat.update({
@@ -128,7 +138,7 @@ def compute_vle_features(max_day=None):
                 'max_daily_clicks': 0,
                 'days_since_last_activity': max_day if max_day else 0,
                 'weekly_click_trend': 0,
-                'early_engagement_balance': 0,
+                'early_engagement_balance': 0,  # Only meaningful at Week 4
                 'forum_ratio': 0,
                 'oucontent_ratio': 0,
                 'quiz_ratio': 0,
@@ -162,12 +172,15 @@ def compute_vle_features(max_day=None):
             else:
                 trend = 0
             
-            # Early engagement balance (weeks 2-4 vs week 1, for week 4 model)
+            # Early engagement balance (weeks 2-4 vs week 1)
+            # NOTE: This feature is only meaningful for Week 4 checkpoint.
+            # For later checkpoints (Week 10, 25), it is set to 0 for schema consistency.
             if max_day and max_day <= 28:
                 week1_clicks = group[group['week'] == 0]['sum_click'].sum()
                 later_weeks_clicks = group[group['week'].isin([1, 2, 3])]['sum_click'].sum()
                 early_engagement_balance = later_weeks_clicks / (week1_clicks + 1)
             else:
+                # Set to 0 for Week 10 and Week 25 datasets (not applicable)
                 early_engagement_balance = 0
             
             # Activity type ratios
@@ -182,11 +195,14 @@ def compute_vle_features(max_day=None):
             # Number of distinct activity types
             activity_types_used = group['activity_type'].nunique()
             
-            # Days to first VLE access
+            # CRITICAL FIX: Days to first VLE access
+            # Correctly defined as: (first VLE activity date) - (date_registration)
             first_access_day = group['date'].min()
-            days_to_first_vle_access = first_access_day
+            days_to_first_vle_access = first_access_day - reg_date
             
             # Longest inactive streak
+            # Definition: The gap between consecutive activity days, measured as the difference minus 1
+            # Example: if activity on day 5 and day 10, the gap is 10-5=5, and the inactive streak is 5-1=4 days
             sorted_days = sorted(group['date'].unique())
             if len(sorted_days) > 1:
                 gaps = np.diff(sorted_days)
@@ -260,6 +276,8 @@ def compute_assessment_features(max_day=None):
         ]
         
         submitted_count = len(submissions)
+        # NOTE: For Week 4, some modules have no assessments due yet.
+        # Zero values indicate no assessment opportunities rather than non-submission.
         completion_rate = submitted_count / (due_count + 1e-6)
         
         # Assessment scores
@@ -403,12 +421,18 @@ def build_clustering_dataset():
     # Fill missing values
     df = df.fillna(0)
     
-    # Standardize all numeric features (except identifiers)
+    # Standardize all numeric features (except identifiers) using z-score
+    # z-score = (x - mean) / std
     id_cols = ['code_module', 'code_presentation', 'id_student']
     numeric_cols = [col for col in df.columns if col not in id_cols]
     
-    scaler = StandardScaler()
-    df[numeric_cols] = scaler.fit_transform(df[numeric_cols])
+    for col in numeric_cols:
+        mean_val = df[col].mean()
+        std_val = df[col].std()
+        if std_val > 0:
+            df[col] = (df[col] - mean_val) / std_val
+        else:
+            df[col] = 0  # Handle constant columns
     
     print(f"  Final shape: {df.shape}")
     return df
