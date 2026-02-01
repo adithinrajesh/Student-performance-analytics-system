@@ -5,6 +5,42 @@ This project predicts student risk status (At-Risk vs Success) at multiple point
 
 ---
 
+# Process Checklist (Assignment Steps)
+This section maps directly to the required steps and confirms where each is implemented.
+
+1. **Read the data into software (Pandas)**  
+   Implemented in `classification_model.py` (loads `master_week4/10/25.csv`).
+
+2. **Complete transformations / cleaning**  
+   Implemented in `feature_engineering_pipeline.py` (feature generation + time masking).  
+   Final cleaning in `classification_model.py` (`dataset_summary` and `dropna/duplicates`).
+
+3. **Feature engineering**  
+   Implemented in `feature_engineering_pipeline.py` (VLE engagement, assessment stats, trends, ratios).
+
+4. **Separate target (Y) from features (Xs)**  
+   Implemented in `classification_model.py` (creates `risk_target` and drops `final_result/final_score/risk_target`).
+
+5. **Split data into training and test**  
+   Implemented in `classification_model.py` (stratified train/test split).
+
+6. **Select algorithms to run on training data**  
+   Implemented in `classification_model.py` (KNN, Logistic Regression, Decision Tree, Random Forest, GaussianNB, XGBoost if available).
+
+7. **Optimise hyperparameters**  
+   Implemented in `classification_model.py` (GridSearchCV with CV).
+
+8. **Run algorithm(s) on training data**  
+   Implemented via `GridSearchCV` and fitted pipelines.
+
+9. **Select the best model (best scoring model)**  
+   Achieved by comparing evaluation metrics across models (metrics table + confusion matrices).
+
+10. **Predict test data and evaluate score**  
+    Implemented in `classification_model.py` (test predictions + metrics + confusion matrices).
+
+---
+
 # LO1 — CRISP‑DM Methodology (Comprehensive and Practical)
 
 ## 1. Business Understanding

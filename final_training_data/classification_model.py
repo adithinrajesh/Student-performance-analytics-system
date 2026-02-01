@@ -1,6 +1,7 @@
 from pathlib import Path
 import os
 import re
+import subprocess
 import sys
 
 import pandas as pd
@@ -35,6 +36,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.feature_selection import RFE, SelectKBest, mutual_info_classif
 from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import GaussianNB
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.calibration import calibration_curve
 
 try:
     from imblearn.over_sampling import SMOTE
@@ -43,16 +46,30 @@ try:
 except Exception:
     IMB_AVAILABLE = False
 
-try:
-    from xgboost import XGBClassifier
-    XGB_AVAILABLE = True
-except Exception:
-    XGB_AVAILABLE = False
+def ensure_xgboost():
+    try:
+        from xgboost import XGBClassifier  # type: ignore
+        return XGBClassifier, True
+    except Exception:
+        pass
+
+    # Try to install into the current interpreter.
+    try:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "xgboost"])
+        from xgboost import XGBClassifier  # type: ignore
+        return XGBClassifier, True
+    except Exception:
+        pass
+
+    # Fallback to conda python if present.
     conda_python = "/opt/anaconda3/bin/python"
-    if os.environ.get("XGB_REEXEC") != "1" and os.path.exists(conda_python):
-        if os.path.realpath(sys.executable) != os.path.realpath(conda_python):
-            os.environ["XGB_REEXEC"] = "1"
-            os.execv(conda_python, [conda_python, *sys.argv])
+    if os.path.exists(conda_python) and os.path.realpath(sys.executable) != os.path.realpath(conda_python):
+        os.execv(conda_python, [conda_python, *sys.argv])
+
+    return None, False
+
+
+XGBClassifier, XGB_AVAILABLE = ensure_xgboost()
 
 try:
     from IPython.display import display  # type: ignore
@@ -108,6 +125,8 @@ USE_FEATURE_SELECTION = True
 THRESHOLD_METRIC = "f1"  # "precision", "f1", or "recall" for At-Risk class
 CV_SPLITS = 2
 GRID_JOBS = -1
+CALIBRATE_PROBABILITIES = True
+CALIBRATION_METHOD = "sigmoid"  # "sigmoid" (Platt) or "isotonic"
 
 KNN_PARAM_GRID = {
     "classifier__n_neighbors": [3, 5, 7],
@@ -640,7 +659,48 @@ def run_classification_models(train_df, label):
     plot_class_balance(class_balance_table(y_train), label)
     rfe_results = run_rfe_feature_ranking(X_train, y_train, label)
 
-    show_df(metrics_table(y_test, preds), "Metrics Table")
+    show_df(metrics_table(y_test, preds), "Metrics Table (Base)")
+
+    if CALIBRATE_PROBABILITIES:
+        print("\nCalibration enabled: computing calibrated probabilities and curves.")
+        calibrated_preds = {}
+        calibrated_proba = {}
+        calibration_points = {}
+        for name, info in tuned_models.items():
+            base_model, _ = model_specs[name]
+            try:
+                calibrated_estimator = build_pipeline(base_model)
+                calibrated_estimator.set_params(**info["params"])
+                calibrator = CalibratedClassifierCV(
+                    calibrated_estimator, method=CALIBRATION_METHOD, cv=CV_SPLITS
+                )
+                calibrator.fit(X_train, y_train)
+                proba = calibrator.predict_proba(X_test)[:, 1]
+                calibrated_preds[name] = (proba >= 0.5).astype(int)
+                calibrated_proba[name] = proba
+                frac_pos, mean_pred = calibration_curve(y_test, proba, n_bins=10, strategy="uniform")
+                calibration_points[name] = (mean_pred, frac_pos)
+            except Exception as exc:
+                print(f"Calibration skipped for {name}: {exc}")
+                continue
+        if calibrated_preds:
+            show_df(metrics_table(y_test, calibrated_preds), "Metrics Table (Calibrated)")
+        if calibrated_proba:
+            for name, proba in calibrated_proba.items():
+                print(f"\nCalibrated probabilities (first 10) - {name}:")
+                print(pd.Series(proba).head(10).to_string(index=False))
+        if calibration_points:
+            for name, (mean_pred, frac_pos) in calibration_points.items():
+                print(f"\nCalibration curve points - {name}:")
+                print(pd.DataFrame({'mean_predicted': mean_pred, 'fraction_positives': frac_pos}).to_string(index=False))
+                fig, ax = plt.subplots(figsize=(5, 4))
+                ax.plot(mean_pred, frac_pos, marker="o", label=name)
+                ax.plot([0, 1], [0, 1], linestyle="--", color="gray", label="Perfectly calibrated")
+                ax.set_title(f"Calibration Curve ({name} - {label})")
+                ax.set_xlabel("Mean predicted probability")
+                ax.set_ylabel("Fraction of positives")
+                ax.legend(loc="best", fontsize="small")
+                show_plot(fig, make_asset_name(f"calibration_curve_{name}", label))
 
     for name, y_pred in preds.items():
         cm = confusion_matrix(y_test, y_pred, labels=[0, 1])
