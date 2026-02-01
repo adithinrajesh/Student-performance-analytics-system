@@ -14,7 +14,6 @@ except Exception:
 
 import matplotlib.pyplot as plt
 import seaborn as sns
-from matplotlib.patches import Ellipse
 from sklearn.metrics import (
     accuracy_score,
     classification_report,
@@ -26,12 +25,13 @@ from sklearn.metrics import (
     recall_score,
     r2_score,
 )
-from sklearn.pipeline import make_pipeline, Pipeline
+from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.svm import SVC
-from sklearn.decomposition import PCA
-from sklearn.feature_selection import SelectKBest, mutual_info_classif
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.feature_selection import RFE, SelectKBest, mutual_info_classif
+from sklearn.linear_model import LogisticRegression
 
 try:
     from imblearn.over_sampling import SMOTE
@@ -99,10 +99,18 @@ KNN_PARAM_GRID = {
     "classifier__weights": ["uniform", "distance"],
     "classifier__metric": ["minkowski"],
 }
-SVM_PARAM_GRID = {
-    "classifier__C": [0.1, 1],
-    "classifier__gamma": ["scale"],
-    "classifier__kernel": ["rbf", "linear"],
+DT_PARAM_GRID = {
+    "classifier__max_depth": [None, 5],
+    "classifier__min_samples_split": [2, 5],
+    "classifier__min_samples_leaf": [1],
+    "classifier__class_weight": [None, "balanced"],
+}
+RF_PARAM_GRID = {
+    "classifier__n_estimators": [100],
+    "classifier__max_depth": [None, 10],
+    "classifier__min_samples_split": [2],
+    "classifier__min_samples_leaf": [1, 2],
+    "classifier__class_weight": [None, "balanced"],
 }
 FEATURE_K_OPTIONS = [10, "all"]
 
@@ -205,7 +213,7 @@ final_score_df = None
 print("--- Data Loading Complete ---")
 
 # ==========================================
-# 2. ENGINE A: CLASSIFICATION (KNN + SVM)
+# 2. ENGINE A: CLASSIFICATION (KNN + Tree/Forest)
 # ==========================================
 def dataset_summary(df, label):
     print("\n" + "=" * 70)
@@ -279,74 +287,45 @@ def plot_class_balance(balance_df, label):
     show_plot(fig, make_asset_name("class_balance_plot", label))
 
 
-def plot_pca_scatter(X, y, label):
+def run_rfe_feature_ranking(X, y, label, top_n=10, n_select=None):
     numeric = X.select_dtypes(include=[np.number])
-    if numeric.empty:
+    if numeric.empty or y.nunique() < 2:
         return None
+
     scaled = StandardScaler().fit_transform(numeric)
-    pca = PCA(n_components=2, random_state=42)
-    comps = pca.fit_transform(scaled)
-    df_plot = pd.DataFrame(
-        {"PC1": comps[:, 0], "PC2": comps[:, 1], "class": y.map({0: "Success", 1: "At Risk"})}
-    )
-    var1, var2 = pca.explained_variance_ratio_[:2]
-    if len(df_plot) > 1000:
-        df_plot = df_plot.sample(1000, random_state=42)
-    fig, ax = plt.subplots(figsize=(6, 5))
-    palette = {"Success": "#1f77b4", "At Risk": "#ff7f0e"}
-    sns.scatterplot(data=df_plot, x="PC1", y="PC2", hue="class", alpha=0.6, s=20, ax=ax, palette=palette)
-    ax.set_title(f"PCA Scatter ({label})")
-    ax.set_xlabel(f"PC1 ({var1:.1%} variance)")
-    ax.set_ylabel(f"PC2 ({var2:.1%} variance)")
+    feature_count = scaled.shape[1]
+    if feature_count < 2:
+        return None
 
-    # Centroids and confidence ellipses
-    separation = np.nan
-    centroids = {}
-    spreads = {}
-    for class_name in ["Success", "At Risk"]:
-        pts = df_plot[df_plot["class"] == class_name][["PC1", "PC2"]].to_numpy()
-        if len(pts) < 2:
-            continue
-        centroid = pts.mean(axis=0)
-        centroids[class_name] = centroid
-        spreads[class_name] = np.mean(np.linalg.norm(pts - centroid, axis=1))
-        ax.scatter(
-            centroid[0],
-            centroid[1],
-            marker="X",
-            s=120,
-            edgecolor="black",
-            linewidth=0.6,
-            color=palette.get(class_name, "gray"),
-            label=f"{class_name} centroid",
-        )
+    if n_select is None:
+        n_select = min(10, feature_count)
 
-        cov = np.cov(pts, rowvar=False)
-        vals, vecs = np.linalg.eigh(cov)
-        order = vals.argsort()[::-1]
-        vals = vals[order]
-        vecs = vecs[:, order]
-        angle = np.degrees(np.arctan2(*vecs[:, 0][::-1]))
-        width, height = 2 * 2.0 * np.sqrt(vals)  # 2-std ellipse
-        ellipse = Ellipse(
-            xy=centroid,
-            width=width,
-            height=height,
-            angle=angle,
-            alpha=0.15,
-            edgecolor="black",
-            facecolor=palette.get(class_name, "gray"),
-        )
-        ax.add_patch(ellipse)
+    estimator = LogisticRegression(max_iter=2000, class_weight="balanced", solver="liblinear")
+    rfe = RFE(estimator=estimator, n_features_to_select=n_select)
+    rfe.fit(scaled, y)
 
-    if "Success" in centroids and "At Risk" in centroids:
-        dist = np.linalg.norm(centroids["Success"] - centroids["At Risk"])
-        denom = spreads.get("Success", 0) + spreads.get("At Risk", 0)
-        separation = dist / denom if denom > 0 else np.nan
+    coef_full = np.full(feature_count, np.nan)
+    coef_full[rfe.support_] = rfe.estimator_.coef_.ravel()
+    results = pd.DataFrame(
+        {
+            "feature": numeric.columns,
+            "ranking": rfe.ranking_,
+            "selected": rfe.support_,
+            "coef": coef_full,
+            "abs_coef": np.abs(coef_full),
+        }
+    ).sort_values(["ranking", "abs_coef"], ascending=[True, False])
 
-    ax.legend(loc="best", fontsize="small")
-    show_plot(fig, make_asset_name("pca_scatter", label))
-    return {"variance_pc1": var1, "variance_pc2": var2, "separation": separation}
+    top = results.head(top_n)
+    show_df(top, f"RFE Feature Ranking (Top {top_n})")
+
+    fig, ax = plt.subplots(figsize=(8, max(3, len(top) * 0.4)))
+    sns.barplot(data=top, x="abs_coef", y="feature", ax=ax, palette="viridis")
+    ax.set_title(f"RFE Top Features ({label})")
+    ax.set_xlabel("Absolute Coefficient (logistic regression)")
+    ax.set_ylabel("")
+    show_plot(fig, make_asset_name("rfe_top_features", label))
+    return results
 
 
 def plot_confusion_matrix(cm_df, label, model_name):
@@ -450,7 +429,8 @@ def print_tuning_explanation():
     print("- GridSearchCV with Stratified K‑Fold CV keeps class ratios consistent.")
     print(f"- We optimize At‑Risk {THRESHOLD_METRIC.upper()} on CV folds.")
     print("- KNN params: n_neighbors (bias/variance), weights (uniform/distance), metric (distance type).")
-    print("- SVM params: C (regularization), gamma (kernel influence), kernel (linear/RBF).")
+    print("- Tree params: max_depth, min_samples_split, min_samples_leaf, class_weight.")
+    print("- Forest params: n_estimators, max_depth, min_samples_split/leaf, class_weight.")
     print("- Best params maximize the chosen At‑Risk metric across folds.")
 
 
@@ -460,31 +440,25 @@ def print_param_details(model_name, params):
         print(f"  - {key}: {value}")
 
 
-def summarize_pca_separation(pca_results):
-    if not pca_results:
+def summarize_rfe_features(rfe_results, top_n=5):
+    if not rfe_results:
         return
     global CURRENT_LABEL
     CURRENT_LABEL = "overall"
     rows = []
-    for label, metrics in pca_results.items():
-        rows.append(
-            {
-                "week": label,
-                "pc1_variance": round(metrics["variance_pc1"] * 100, 2),
-                "pc2_variance": round(metrics["variance_pc2"] * 100, 2),
-                "separation_score": round(metrics["separation"], 4) if not np.isnan(metrics["separation"]) else np.nan,
-            }
+    for label, results in rfe_results.items():
+        if results is None or results.empty:
+            continue
+        top_features = (
+            results.sort_values(["ranking", "abs_coef"], ascending=[True, False])
+            .head(top_n)["feature"]
+            .tolist()
         )
-    df = pd.DataFrame(rows).set_index("week").sort_index()
-    show_df(df, "PCA Separation Summary (higher = more separation)")
+        rows.append({"week": label, "top_features": ", ".join(top_features)})
 
-    if df["separation_score"].notna().any():
-        best = df["separation_score"].idxmax()
-        worst = df["separation_score"].idxmin()
-        print(
-            f"\nPCA Summary: Strongest separation appears in {best}, weakest in {worst}. "
-            "This suggests later weeks may provide clearer separation between Success and At‑Risk students."
-        )
+    if rows:
+        df = pd.DataFrame(rows).set_index("week").sort_index()
+        show_df(df, f"RFE Top {top_n} Features (by week)")
 
 
 def class_balance_table(y):
@@ -544,7 +518,7 @@ def print_confusion(y_test, y_pred, label, model_name):
     print(cm_df)
 
 
-def run_knn_svm_classification(train_df, label):
+def run_classification_models(train_df, label):
     print(f"\n--- Starting Engine A: Risk Prediction ({label}) ---")
     global TUNING_EXPLANATION_PRINTED, CURRENT_LABEL
     CURRENT_LABEL = label
@@ -577,69 +551,78 @@ def run_knn_svm_classification(train_df, label):
     if not TUNING_EXPLANATION_PRINTED:
         print_tuning_explanation()
         TUNING_EXPLANATION_PRINTED = True
-    knn_base = KNeighborsClassifier()
-    knn_model, knn_params, knn_cv = tune_model(X_train, y_train, knn_base, KNN_PARAM_GRID)
 
-    svm_base = SVC(class_weight="balanced", probability=True)
-    svm_model, svm_params, svm_cv = tune_model(X_train, y_train, svm_base, SVM_PARAM_GRID)
+    model_specs = {
+        "KNN": (KNeighborsClassifier(), KNN_PARAM_GRID),
+        "DecisionTree": (DecisionTreeClassifier(random_state=42), DT_PARAM_GRID),
+        "RandomForest": (RandomForestClassifier(random_state=42, n_jobs=GRID_JOBS), RF_PARAM_GRID),
+    }
 
-    tuning_summary = pd.DataFrame(
-        [
-            {"model": "KNN", **knn_params, f"cv_{THRESHOLD_METRIC}": round(knn_cv, 4)},
-            {"model": "SVM", **svm_params, f"cv_{THRESHOLD_METRIC}": round(svm_cv, 4)},
-        ]
-    ).set_index("model")
-    show_df(tuning_summary, "Tuning Summary (full parameters)")
-    print_param_details("KNN", knn_params)
-    print_param_details("SVM", svm_params)
+    tuned_models = {}
+    tuning_rows = []
+    for name, (base_model, param_grid) in model_specs.items():
+        model, params, cv_score = tune_model(X_train, y_train, base_model, param_grid)
+        tuned_models[name] = {"model": model, "params": params, "cv_score": cv_score}
+        tuning_rows.append(
+            {
+                "model": name,
+                f"cv_{THRESHOLD_METRIC}": round(cv_score, 4),
+                "params": params,
+            }
+        )
+
+    for name, info in tuned_models.items():
+        print_param_details(name, info["params"])
 
     # Threshold tuning for At-Risk class
-    knn_threshold, knn_thr_score = find_best_threshold(knn_model, X_train, y_train)
-    svm_threshold, svm_thr_score = find_best_threshold(svm_model, X_train, y_train)
-    threshold_summary = pd.DataFrame(
-        [
-            {"model": "KNN", "threshold": round(knn_threshold, 2), f"train_{THRESHOLD_METRIC}": round(knn_thr_score, 4)},
-            {"model": "SVM", "threshold": round(svm_threshold, 2), f"train_{THRESHOLD_METRIC}": round(svm_thr_score, 4)},
-        ]
-    ).set_index("model")
+    thresholds = {}
+    threshold_rows = []
+    for name, info in tuned_models.items():
+        threshold, thr_score = find_best_threshold(info["model"], X_train, y_train)
+        thresholds[name] = threshold
+        threshold_rows.append(
+            {
+                "model": name,
+                "threshold": round(threshold, 2),
+                f"train_{THRESHOLD_METRIC}": round(thr_score, 4),
+            }
+        )
+    threshold_summary = pd.DataFrame(threshold_rows).set_index("model")
     show_df(threshold_summary, "Threshold Tuning Summary")
 
-    knn_proba = knn_model.predict_proba(X_test)[:, 1]
-    svm_proba = svm_model.predict_proba(X_test)[:, 1]
-    knn_pred = (knn_proba >= knn_threshold).astype(int)
-    svm_pred = (svm_proba >= svm_threshold).astype(int)
+    preds = {}
+    for name, info in tuned_models.items():
+        model = info["model"]
+        try:
+            proba = model.predict_proba(X_test)[:, 1]
+            preds[name] = (proba >= thresholds.get(name, 0.5)).astype(int)
+        except Exception:
+            preds[name] = model.predict(X_test)
 
     diff_table = feature_diff_table(X_train, y_train, top_n=10)
     if diff_table is not None:
         show_df(diff_table, "Top Feature Differences (At Risk vs Success)")
         plot_feature_diff_heatmap(diff_table, label)
     plot_class_balance(class_balance_table(y_train), label)
-    pca_metrics = plot_pca_scatter(X_train, y_train, label)
+    rfe_results = run_rfe_feature_ranking(X_train, y_train, label)
 
-    show_df(metrics_table(y_test, {"KNN": knn_pred, "SVM": svm_pred}), "Metrics Table")
+    show_df(metrics_table(y_test, preds), "Metrics Table")
 
-    cm_knn = confusion_matrix(y_test, knn_pred, labels=[0, 1])
-    cm_svm = confusion_matrix(y_test, svm_pred, labels=[0, 1])
-    cm_knn_df = pd.DataFrame(
-        cm_knn, index=["Actual_Success", "Actual_At_Risk"], columns=["Pred_Success", "Pred_At_Risk"]
-    )
-    cm_svm_df = pd.DataFrame(
-        cm_svm, index=["Actual_Success", "Actual_At_Risk"], columns=["Pred_Success", "Pred_At_Risk"]
-    )
+    for name, y_pred in preds.items():
+        cm = confusion_matrix(y_test, y_pred, labels=[0, 1])
+        cm_df = pd.DataFrame(
+            cm, index=["Actual_Success", "Actual_At_Risk"], columns=["Pred_Success", "Pred_At_Risk"]
+        )
+        show_df(cm_df, f"Confusion Matrix ({name})")
+        plot_confusion_matrix(cm_df, label, name)
 
-    show_df(cm_knn_df, "Confusion Matrix (KNN)")
-    show_df(cm_svm_df, "Confusion Matrix (SVM)")
-
-    plot_confusion_matrix(cm_knn_df, label, "KNN")
-    plot_confusion_matrix(cm_svm_df, label, "SVM")
-
-    return df, pca_metrics
+    return df, rfe_results
 
 
-pca_results = {}
+rfe_results = {}
 
-df_week4_clean, pca_results["Week 4"] = run_knn_svm_classification(df_week4, "Week 4")
-df_week10_clean, pca_results["Week 10"] = run_knn_svm_classification(df_week10, "Week 10")
-df_week25_clean, pca_results["Week 25"] = run_knn_svm_classification(df_week25, "Week 25")
+df_week4_clean, rfe_results["Week 4"] = run_classification_models(df_week4, "Week 4")
+df_week10_clean, rfe_results["Week 10"] = run_classification_models(df_week10, "Week 10")
+df_week25_clean, rfe_results["Week 25"] = run_classification_models(df_week25, "Week 25")
 
-summarize_pca_separation(pca_results)
+summarize_rfe_features(rfe_results)
