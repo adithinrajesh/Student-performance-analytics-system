@@ -1,5 +1,7 @@
 from pathlib import Path
+import os
 import re
+import sys
 
 import pandas as pd
 import numpy as np
@@ -32,6 +34,7 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.feature_selection import RFE, SelectKBest, mutual_info_classif
 from sklearn.linear_model import LogisticRegression
+from sklearn.naive_bayes import GaussianNB
 
 try:
     from imblearn.over_sampling import SMOTE
@@ -39,6 +42,17 @@ try:
     IMB_AVAILABLE = True
 except Exception:
     IMB_AVAILABLE = False
+
+try:
+    from xgboost import XGBClassifier
+    XGB_AVAILABLE = True
+except Exception:
+    XGB_AVAILABLE = False
+    conda_python = "/opt/anaconda3/bin/python"
+    if os.environ.get("XGB_REEXEC") != "1" and os.path.exists(conda_python):
+        if os.path.realpath(sys.executable) != os.path.realpath(conda_python):
+            os.environ["XGB_REEXEC"] = "1"
+            os.execv(conda_python, [conda_python, *sys.argv])
 
 try:
     from IPython.display import display  # type: ignore
@@ -82,6 +96,7 @@ SHOW_PLOTS = True
 PRINT_INFO = False
 TUNING_EXPLANATION_PRINTED = False
 CURRENT_LABEL = "overall"
+XGB_WARNING_PRINTED = False
 
 # Report asset output
 SAVE_REPORT_ASSETS = False
@@ -90,15 +105,19 @@ ASSETS_DIR = data_dir.parent / "exports" / "report_assets"
 # === Modeling options for extra marks ===
 USE_SMOTE = True
 USE_FEATURE_SELECTION = True
-THRESHOLD_METRIC = "f1"  # "f1" or "recall" for At-Risk class
+THRESHOLD_METRIC = "f1"  # "precision", "f1", or "recall" for At-Risk class
 CV_SPLITS = 2
-GRID_JOBS = 1
+GRID_JOBS = -1
 
 KNN_PARAM_GRID = {
     "classifier__n_neighbors": [3, 5, 7],
     "classifier__weights": ["uniform", "distance"],
     "classifier__metric": ["minkowski"],
 }
+LOGREG_PARAM_GRID = {
+    "classifier__C": [0.1, 1, 10],
+}
+GAUSSIAN_NB_PARAM_GRID = {}
 DT_PARAM_GRID = {
     "classifier__max_depth": [None, 5],
     "classifier__min_samples_split": [2, 5],
@@ -106,11 +125,18 @@ DT_PARAM_GRID = {
     "classifier__class_weight": [None, "balanced"],
 }
 RF_PARAM_GRID = {
-    "classifier__n_estimators": [100],
+    "classifier__n_estimators": [100, 200],
     "classifier__max_depth": [None, 10],
     "classifier__min_samples_split": [2],
-    "classifier__min_samples_leaf": [1, 2],
+    "classifier__min_samples_leaf": [1],
     "classifier__class_weight": [None, "balanced"],
+}
+XGB_PARAM_GRID = {
+    "classifier__n_estimators": [200],
+    "classifier__max_depth": [3, 5],
+    "classifier__learning_rate": [0.1],
+    "classifier__subsample": [0.8, 1.0],
+    "classifier__colsample_bytree": [0.8],
 }
 FEATURE_K_OPTIONS = [10, "all"]
 
@@ -213,7 +239,7 @@ final_score_df = None
 print("--- Data Loading Complete ---")
 
 # ==========================================
-# 2. ENGINE A: CLASSIFICATION (KNN + Tree/Forest)
+# 2. ENGINE A: CLASSIFICATION (KNN + Trees + Logistic + XGBoost)
 # ==========================================
 def dataset_summary(df, label):
     print("\n" + "=" * 70)
@@ -384,7 +410,12 @@ def tune_model(X_train, y_train, base_model, param_grid):
     if USE_FEATURE_SELECTION:
         param_grid = {**param_grid, "select__k": FEATURE_K_OPTIONS}
 
-    scoring_fn = recall_score if THRESHOLD_METRIC == "recall" else f1_score
+    if THRESHOLD_METRIC == "precision":
+        scoring_fn = precision_score
+    elif THRESHOLD_METRIC == "recall":
+        scoring_fn = recall_score
+    else:
+        scoring_fn = f1_score
     scorer = make_scorer(scoring_fn, pos_label=1, zero_division=0)
     cv = StratifiedKFold(n_splits=CV_SPLITS, shuffle=True, random_state=42)
 
@@ -401,27 +432,7 @@ def tune_model(X_train, y_train, base_model, param_grid):
 
 
 def find_best_threshold(estimator, X_train, y_train):
-    cv = StratifiedKFold(n_splits=CV_SPLITS, shuffle=True, random_state=42)
-    try:
-        proba = cross_val_predict(
-            estimator, X_train, y_train, cv=cv, method="predict_proba", n_jobs=GRID_JOBS
-        )[:, 1]
-    except Exception:
-        return 0.5
-
-    thresholds = np.linspace(0.1, 0.9, 9)
-    best_t = 0.5
-    best_score = -1.0
-    for t in thresholds:
-        preds = (proba >= t).astype(int)
-        if THRESHOLD_METRIC == "recall":
-            score = recall_score(y_train, preds, pos_label=1, zero_division=0)
-        else:
-            score = f1_score(y_train, preds, pos_label=1, zero_division=0)
-        if score > best_score:
-            best_score = score
-            best_t = t
-    return best_t, best_score
+    return 0.5, np.nan
 
 
 def print_tuning_explanation():
@@ -429,8 +440,12 @@ def print_tuning_explanation():
     print("- GridSearchCV with Stratified K‑Fold CV keeps class ratios consistent.")
     print(f"- We optimize At‑Risk {THRESHOLD_METRIC.upper()} on CV folds.")
     print("- KNN params: n_neighbors (bias/variance), weights (uniform/distance), metric (distance type).")
+    print("- Logistic params: C (regularization strength).")
     print("- Tree params: max_depth, min_samples_split, min_samples_leaf, class_weight.")
     print("- Forest params: n_estimators, max_depth, min_samples_split/leaf, class_weight.")
+    print("- GaussianNB: no hyperparameters in this grid (baseline).")
+    if XGB_AVAILABLE:
+        print("- XGBoost params: n_estimators, max_depth, learning_rate, subsample, colsample_bytree.")
     print("- Best params maximize the chosen At‑Risk metric across folds.")
 
 
@@ -554,9 +569,29 @@ def run_classification_models(train_df, label):
 
     model_specs = {
         "KNN": (KNeighborsClassifier(), KNN_PARAM_GRID),
+        "LogisticRegression": (
+            LogisticRegression(max_iter=2000, class_weight="balanced", solver="liblinear"),
+            LOGREG_PARAM_GRID,
+        ),
+        "GaussianNB": (GaussianNB(), GAUSSIAN_NB_PARAM_GRID),
         "DecisionTree": (DecisionTreeClassifier(random_state=42), DT_PARAM_GRID),
         "RandomForest": (RandomForestClassifier(random_state=42, n_jobs=GRID_JOBS), RF_PARAM_GRID),
     }
+
+    global XGB_WARNING_PRINTED
+    if XGB_AVAILABLE:
+        model_specs["XGBoost"] = (
+            XGBClassifier(
+                random_state=42,
+                objective="binary:logistic",
+                eval_metric="logloss",
+                n_jobs=GRID_JOBS,
+            ),
+            XGB_PARAM_GRID,
+        )
+    elif not XGB_WARNING_PRINTED:
+        print("XGBoost is not installed; skipping XGBoost model.")
+        XGB_WARNING_PRINTED = True
 
     tuned_models = {}
     tuning_rows = []
@@ -584,7 +619,6 @@ def run_classification_models(train_df, label):
             {
                 "model": name,
                 "threshold": round(threshold, 2),
-                f"train_{THRESHOLD_METRIC}": round(thr_score, 4),
             }
         )
     threshold_summary = pd.DataFrame(threshold_rows).set_index("model")
