@@ -466,6 +466,8 @@ def print_class_balance_text(y, mapping, title):
     perc = (counts / counts.sum() * 100).round(2)
     print(f"\n{title}")
     for key, label in mapping.items():
+        if counts.loc[key] == 0:
+            continue
         print(f"{key} = {label} ({perc.loc[key]:.2f}%)")
 
 
@@ -477,12 +479,13 @@ def multiclass_balance_table(y):
         3: "Withdrawn (3)",
     }
     counts = y.value_counts().reindex(mapping.keys(), fill_value=0)
+    counts = counts[counts > 0]
     perc = (counts / counts.sum() * 100).round(2)
     return pd.DataFrame(
         {
-            "class": [mapping[k] for k in mapping.keys()],
-            "count": [int(counts.loc[k]) for k in mapping.keys()],
-            "percent": [float(perc.loc[k]) for k in mapping.keys()],
+            "class": [mapping[k] for k in counts.index],
+            "count": [int(counts.loc[k]) for k in counts.index],
+            "percent": [float(perc.loc[k]) for k in counts.index],
         }
     )
 
@@ -802,6 +805,15 @@ def run_multiclass_models(train_df, label):
         "Target classes (multiclass):",
     )
 
+    present_classes = sorted(df["multi_target"].unique().tolist())
+    label_names = {
+        0: "Distinction",
+        1: "Pass",
+        2: "Fail",
+        3: "Withdrawn",
+    }
+    present_label_names = {k: label_names[k] for k in present_classes}
+
     drop_cols = ["id_student", "code_presentation", "code_module", "final_result", "risk_target", "final_score", "multi_target"]
     X_class = df.drop(columns=[c for c in drop_cols if c in df.columns]).copy()
     y_class = df["multi_target"]
@@ -847,19 +859,19 @@ def run_multiclass_models(train_df, label):
     show_df(metrics_table_multiclass(y_test, preds), "Metrics Table (Multiclass)")
 
     for name, y_pred in preds.items():
-        cm = confusion_matrix(y_test, y_pred, labels=[0, 1, 2, 3])
+        cm = confusion_matrix(y_test, y_pred, labels=present_classes)
         cm_df = pd.DataFrame(
             cm,
-            index=["Actual_Distinction", "Actual_Pass", "Actual_Fail", "Actual_Withdrawn"],
-            columns=["Pred_Distinction", "Pred_Pass", "Pred_Fail", "Pred_Withdrawn"],
+            index=[f"Actual_{present_label_names[k]}" for k in present_classes],
+            columns=[f"Pred_{present_label_names[k]}" for k in present_classes],
         )
         show_df(cm_df, f"Confusion Matrix (Multiclass - {name})")
         plot_confusion_matrix_multiclass(cm_df, label, name)
         compare_class_distributions(
             y_test,
             y_pred,
-            labels=[0, 1, 2, 3],
-            label_names={0: "Distinction", 1: "Pass", 2: "Fail", 3: "Withdrawn"},
+            labels=present_classes,
+            label_names=present_label_names,
             title=f"Actual vs Predicted Class Distribution (Multiclass - {name} - {label})",
         )
 
