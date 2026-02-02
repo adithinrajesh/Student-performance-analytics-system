@@ -184,79 +184,6 @@ def save_figure(fig, name):
     fig.savefig(path, dpi=200, bbox_inches="tight")
 
 
-def compute_final_score_ignore_missing():
-    sa_path = data_dir.parent / "data" / "raw_data" / "studentAssessment.csv"
-    assess_path = data_dir.parent / "data" / "raw_data" / "assessments.csv"
-
-    if not sa_path.exists() or not assess_path.exists():
-        if PRINT_INFO:
-            print("\nFinal score: raw assessment files not found.")
-        return None
-
-    sa = pd.read_csv(sa_path)
-    assess = pd.read_csv(assess_path)
-
-    required_sa = {"id_student", "id_assessment", "score"}
-    required_assess = {"id_assessment", "code_module", "code_presentation", "weight"}
-    if not required_sa.issubset(sa.columns) or not required_assess.issubset(assess.columns):
-        if PRINT_INFO:
-            print("\nFinal score: required columns not found in raw assessment files.")
-        return None
-
-    sa = sa.copy()
-    assess = assess.copy()
-    sa["score"] = pd.to_numeric(sa["score"], errors="coerce")
-    assess["weight"] = pd.to_numeric(assess["weight"], errors="coerce")
-
-    merged = sa.merge(
-        assess[["id_assessment", "code_module", "code_presentation", "weight"]],
-        on="id_assessment",
-        how="inner",
-    )
-
-    # Ignore missing submissions by using only submitted assessments in the denominator
-    merged["weighted_score"] = merged["score"] * merged["weight"]
-    agg = merged.groupby(
-        ["id_student", "code_module", "code_presentation"], as_index=False
-    ).agg(weighted_sum=("weighted_score", "sum"), weight_sum=("weight", "sum"))
-    agg["final_score"] = agg["weighted_sum"] / agg["weight_sum"]
-
-    if PRINT_INFO:
-        print(f"\nFinal score computed for {len(agg)} student-module records (ignoring missing submissions).")
-    return agg[["id_student", "code_module", "code_presentation", "final_score"]]
-
-
-def attach_final_score(df, final_score_df):
-    if final_score_df is None:
-        return df
-
-    module_cols = [c for c in df.columns if c.startswith("code_module_")]
-    if module_cols:
-        code_module = df[module_cols].idxmax(axis=1).str.replace("code_module_", "", regex=False)
-        df = df.copy()
-        df["code_module"] = code_module
-    elif "code_module" not in df.columns:
-        if PRINT_INFO:
-            print("Final score: cannot infer code_module for merge.")
-        return df
-
-    if "id_student" not in df.columns or "code_presentation" not in df.columns:
-        if PRINT_INFO:
-            print("Final score: missing id_student or code_presentation for merge.")
-        return df
-
-    merged = df.merge(final_score_df, on=["id_student", "code_module", "code_presentation"], how="left")
-    missing = merged["final_score"].isna().sum()
-    if missing > 0 and PRINT_INFO:
-        print(f"Final score: {missing} rows missing final_score (no submissions).")
-    return merged
-
-
-# New master datasets already include final_score, so skip recomputation/merge.
-final_score_df = None
-
-print("--- Data Loading Complete ---")
-
 # ==========================================
 # 2. ENGINE A: CLASSIFICATION (KNN + Trees + Logistic + XGBoost)
 # ==========================================
@@ -566,6 +493,9 @@ def run_classification_models(train_df, label):
     # Target Engineering: Binary Classification (0 = Pass/Distinction, 1 = Fail/Withdrawn)
     df['risk_target'] = df['final_result'].apply(lambda x: 1 if x in ['Fail', 'Withdrawn'] else 0)
 
+    # Capture IDs before dropping
+    ids = df[['id_student']]
+
     # Feature Selection
     drop_cols = ['id_student', 'code_presentation', 'code_module', 'final_result', 'risk_target', 'final_score']
     X_class = df.drop(columns=[c for c in drop_cols if c in df.columns]).copy()
@@ -574,9 +504,10 @@ def run_classification_models(train_df, label):
     show_df(class_balance_table(y_class), "Class Balance (cleaned)")
 
     # Train/test split (stratify when both classes exist)
+    # MODIFICATION: Added ids to split to generate ids_test for the risk report
     stratify = y_class if y_class.nunique() > 1 else None
-    X_train, X_test, y_train, y_test = train_test_split(
-        X_class, y_class, test_size=0.2, random_state=42, stratify=stratify
+    X_train, X_test, y_train, y_test, ids_train, ids_test = train_test_split(
+        X_class, y_class, ids, test_size=0.2, random_state=42, stratify=stratify
     )
 
     show_df(split_summary_table(y_train, y_test), "Train/Test Split Summary")
@@ -666,6 +597,10 @@ def run_classification_models(train_df, label):
         calibrated_preds = {}
         calibrated_proba = {}
         calibration_points = {}
+        
+        # Ensure results directory exists for risk reports
+        os.makedirs("results", exist_ok=True)
+
         for name, info in tuned_models.items():
             base_model, _ = model_specs[name]
             try:
@@ -678,6 +613,36 @@ def run_classification_models(train_df, label):
                 proba = calibrator.predict_proba(X_test)[:, 1]
                 calibrated_preds[name] = (proba >= 0.5).astype(int)
                 calibrated_proba[name] = proba
+                
+                # --- START: RISK REPORT GENERATION (User Added) ---
+                # Added here inside the loop so we generate a report for EACH model
+                
+                # Create a dataframe with Student IDs and their calculated Risk Probability
+                # ids_test is a DataFrame, use .values to safely assign
+                risk_report = pd.DataFrame({
+                    'id_student': ids_test['id_student'].values, 
+                    'risk_probability': proba,
+                    'actual_result': y_test.values
+                })
+
+                # "Auto Triage" Logic (Simple rules to sort students)
+                conditions = [
+                    (risk_report['risk_probability'] > 0.70), # High Risk
+                    (risk_report['risk_probability'] > 0.40)  # Medium Risk
+                ]
+                choices = ['High Priority', 'Monitor']
+                risk_report['triage_tier'] = np.select(conditions, choices, default='Safe')
+
+                # Save it
+                # Using unique filename for each model
+                safe_label = slugify(label)
+                safe_model = slugify(name)
+                report_path = f"results/risk_report_{safe_label}_{safe_model}.csv"
+                risk_report.to_csv(report_path, index=False)
+                if name == "XGBoost" or name == "RandomForest": # Print confirmation for top models only to avoid spam
+                    print(f"Deployment: Saved risk triage report to {report_path}")
+                # --- END: RISK REPORT GENERATION ---
+
                 frac_pos, mean_pred = calibration_curve(y_test, proba, n_bins=10, strategy="uniform")
                 calibration_points[name] = (mean_pred, frac_pos)
             except Exception as exc:
