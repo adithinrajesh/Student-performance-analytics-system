@@ -200,10 +200,7 @@ if __name__ == "__main__":
         exit()
     
     print("Applying Global Filters...")
-    if 'date_unregistration' in data['reg'].columns:
-        withdrawn = data['reg'][data['reg']['date_unregistration'].notna()]['id_student'].unique()
-        data['info'] = data['info'][~data['info']['id_student'].isin(withdrawn)]
-        print(f"Dropped {len(withdrawn)} withdrawn students.")
+    # Keep withdrawn students so they appear in multiclass outcomes.
 
     if 'is_banked' in data['assess'].columns:
         data['assess'] = data['assess'][data['assess']['is_banked'] == 0]

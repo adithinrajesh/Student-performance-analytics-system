@@ -293,10 +293,25 @@ def run_rfe_feature_ranking(X, y, label, top_n=10, n_select=None):
 
     fig, ax = plt.subplots(figsize=(8, max(3, len(top) * 0.4)))
     sns.barplot(data=top, x="abs_coef", y="feature", ax=ax, palette="viridis")
-    ax.set_title(f"RFE Top Features ({label})")
+    ax.set_title(f"RFE Top Features (Magnitude) ({label})")
     ax.set_xlabel("Absolute Coefficient (logistic regression)")
     ax.set_ylabel("")
     show_plot(fig, make_asset_name("rfe_top_features", label))
+
+    fig, ax = plt.subplots(figsize=(8, max(3, len(top) * 0.4)))
+    sns.barplot(
+        data=top,
+        x="coef",
+        y="feature",
+        ax=ax,
+        palette="coolwarm",
+        orient="h",
+    )
+    ax.axvline(0, color="black", linewidth=0.8)
+    ax.set_title(f"RFE Top Features (Direction) ({label})")
+    ax.set_xlabel("Signed Coefficient (positive = more At-Risk)")
+    ax.set_ylabel("")
+    show_plot(fig, make_asset_name("rfe_top_features_direction", label))
     return results
 
 
@@ -307,6 +322,15 @@ def plot_confusion_matrix(cm_df, label, model_name):
     ax.set_xlabel("Predicted")
     ax.set_ylabel("Actual")
     show_plot(fig, make_asset_name(f"confusion_matrix_{model_name}", label))
+
+
+def plot_confusion_matrix_multiclass(cm_df, label, model_name):
+    fig, ax = plt.subplots(figsize=(6, 5))
+    sns.heatmap(cm_df, annot=True, fmt="d", cmap="Blues", cbar=False, ax=ax)
+    ax.set_title(f"Confusion Matrix (Multiclass - {model_name} - {label})")
+    ax.set_xlabel("Predicted")
+    ax.set_ylabel("Actual")
+    show_plot(fig, make_asset_name(f"confusion_matrix_multiclass_{model_name}", label))
 
 
 def feature_diff_table(X, y, top_n=10):
@@ -352,17 +376,20 @@ def build_pipeline(base_model):
     return Pipeline(steps)
 
 
-def tune_model(X_train, y_train, base_model, param_grid):
+def tune_model(X_train, y_train, base_model, param_grid, multiclass=False):
     if USE_FEATURE_SELECTION:
         param_grid = {**param_grid, "select__k": FEATURE_K_OPTIONS}
 
-    if THRESHOLD_METRIC == "precision":
-        scoring_fn = precision_score
-    elif THRESHOLD_METRIC == "recall":
-        scoring_fn = recall_score
+    if multiclass:
+        scorer = make_scorer(f1_score, average="macro", zero_division=0)
     else:
-        scoring_fn = f1_score
-    scorer = make_scorer(scoring_fn, pos_label=1, zero_division=0)
+        if THRESHOLD_METRIC == "precision":
+            scoring_fn = precision_score
+        elif THRESHOLD_METRIC == "recall":
+            scoring_fn = recall_score
+        else:
+            scoring_fn = f1_score
+        scorer = make_scorer(scoring_fn, pos_label=1, zero_division=0)
     cv = StratifiedKFold(n_splits=CV_SPLITS, shuffle=True, random_state=42)
 
     grid = GridSearchCV(
@@ -434,6 +461,32 @@ def class_balance_table(y):
     )
 
 
+def print_class_balance_text(y, mapping, title):
+    counts = y.value_counts().reindex(mapping.keys(), fill_value=0)
+    perc = (counts / counts.sum() * 100).round(2)
+    print(f"\n{title}")
+    for key, label in mapping.items():
+        print(f"{key} = {label} ({perc.loc[key]:.2f}%)")
+
+
+def multiclass_balance_table(y):
+    mapping = {
+        0: "Distinction (0)",
+        1: "Pass (1)",
+        2: "Fail (2)",
+        3: "Withdrawn (3)",
+    }
+    counts = y.value_counts().reindex(mapping.keys(), fill_value=0)
+    perc = (counts / counts.sum() * 100).round(2)
+    return pd.DataFrame(
+        {
+            "class": [mapping[k] for k in mapping.keys()],
+            "count": [int(counts.loc[k]) for k in mapping.keys()],
+            "percent": [float(perc.loc[k]) for k in mapping.keys()],
+        }
+    )
+
+
 def split_summary_table(y_train, y_test):
     def summarize(split_name, y):
         counts = y.value_counts().reindex([0, 1], fill_value=0)
@@ -468,6 +521,37 @@ def metrics_table(y_test, preds):
     return pd.DataFrame(rows).set_index("model")
 
 
+def metrics_table_multiclass(y_test, preds):
+    rows = []
+    for model_name, y_pred in preds.items():
+        rows.append(
+            {
+                "model": model_name,
+                "accuracy": round(accuracy_score(y_test, y_pred), 4),
+                "precision_macro": round(precision_score(y_test, y_pred, average="macro", zero_division=0), 4),
+                "recall_macro": round(recall_score(y_test, y_pred, average="macro", zero_division=0), 4),
+                "f1_macro": round(f1_score(y_test, y_pred, average="macro", zero_division=0), 4),
+            }
+        )
+    return pd.DataFrame(rows).set_index("model")
+
+
+def compare_class_distributions(y_true, y_pred, labels, label_names, title):
+    actual_counts = pd.Series(y_true).value_counts().reindex(labels, fill_value=0)
+    pred_counts = pd.Series(y_pred).value_counts().reindex(labels, fill_value=0)
+    actual_pct = (actual_counts / actual_counts.sum() * 100).round(2)
+    pred_pct = (pred_counts / pred_counts.sum() * 100).round(2)
+    df = pd.DataFrame(
+        {
+            "class": [label_names[i] for i in labels],
+            "actual_%": [float(actual_pct[i]) for i in labels],
+            "predicted_%": [float(pred_pct[i]) for i in labels],
+            "difference_%": [float((pred_pct[i] - actual_pct[i]).round(2)) for i in labels],
+        }
+    )
+    show_df(df, title)
+
+
 def print_confusion(y_test, y_pred, label, model_name):
     cm = confusion_matrix(y_test, y_pred, labels=[0, 1])
     cm_df = pd.DataFrame(
@@ -487,6 +571,11 @@ def run_classification_models(train_df, label):
     raw_df = train_df.copy()
     raw_df['risk_target'] = raw_df['final_result'].apply(lambda x: 1 if x in ['Fail', 'Withdrawn'] else 0)
     show_df(class_balance_table(raw_df['risk_target']), "Class Balance (raw)")
+    print_class_balance_text(
+        raw_df['risk_target'],
+        {0: "Not at Risk: Pass + Distinction", 1: "At Risk: Fail + Withdrawn"},
+        "Target classes (binary):",
+    )
 
     df = dataset_summary(train_df, label).copy()
 
@@ -520,7 +609,11 @@ def run_classification_models(train_df, label):
     model_specs = {
         "KNN": (KNeighborsClassifier(), KNN_PARAM_GRID),
         "LogisticRegression": (
-            LogisticRegression(max_iter=2000, class_weight="balanced", solver="liblinear"),
+            LogisticRegression(
+                max_iter=2000,
+                class_weight="balanced",
+                solver="lbfgs",
+            ),
             LOGREG_PARAM_GRID,
         ),
         "GaussianNB": (GaussianNB(), GAUSSIAN_NB_PARAM_GRID),
@@ -546,7 +639,7 @@ def run_classification_models(train_df, label):
     tuned_models = {}
     tuning_rows = []
     for name, (base_model, param_grid) in model_specs.items():
-        model, params, cv_score = tune_model(X_train, y_train, base_model, param_grid)
+        model, params, cv_score = tune_model(X_train, y_train, base_model, param_grid, multiclass=True)
         tuned_models[name] = {"model": model, "params": params, "cv_score": cv_score}
         tuning_rows.append(
             {
@@ -674,8 +767,101 @@ def run_classification_models(train_df, label):
         )
         show_df(cm_df, f"Confusion Matrix ({name})")
         plot_confusion_matrix(cm_df, label, name)
+        compare_class_distributions(
+            y_test,
+            y_pred,
+            labels=[0, 1],
+            label_names={0: "Success", 1: "At Risk"},
+            title=f"Actual vs Predicted Class Distribution (Binary - {name} - {label})",
+        )
 
     return df, rfe_results
+
+
+def run_multiclass_models(train_df, label):
+    print(f"\n--- Starting Engine A: Multi-Class Outcome Prediction ({label}) ---")
+    global TUNING_EXPLANATION_PRINTED, CURRENT_LABEL
+    CURRENT_LABEL = label
+
+    df = dataset_summary(train_df, label).copy()
+
+    class_map = {"Distinction": 0, "Pass": 1, "Fail": 2, "Withdrawn": 3}
+    df["multi_target"] = df["final_result"].map(class_map)
+    df = df[df["multi_target"].notna()].copy()
+    df["multi_target"] = df["multi_target"].astype(int)
+
+    show_df(multiclass_balance_table(df["multi_target"]), "Class Balance (multiclass)")
+    print_class_balance_text(
+        df["multi_target"],
+        {
+            0: "Distinction",
+            1: "Pass",
+            2: "Fail",
+            3: "Withdrawn",
+        },
+        "Target classes (multiclass):",
+    )
+
+    drop_cols = ["id_student", "code_presentation", "code_module", "final_result", "risk_target", "final_score", "multi_target"]
+    X_class = df.drop(columns=[c for c in drop_cols if c in df.columns]).copy()
+    y_class = df["multi_target"]
+
+    stratify = y_class if y_class.nunique() > 1 else None
+    X_train, X_test, y_train, y_test = train_test_split(
+        X_class, y_class, test_size=0.2, random_state=42, stratify=stratify
+    )
+
+    model_specs = {
+        "KNN": (KNeighborsClassifier(), KNN_PARAM_GRID),
+        "LogisticRegression": (
+            LogisticRegression(max_iter=2000, class_weight="balanced", solver="lbfgs"),
+            LOGREG_PARAM_GRID,
+        ),
+        "GaussianNB": (GaussianNB(), GAUSSIAN_NB_PARAM_GRID),
+        "DecisionTree": (DecisionTreeClassifier(random_state=42), DT_PARAM_GRID),
+        "RandomForest": (RandomForestClassifier(random_state=42, n_jobs=GRID_JOBS), RF_PARAM_GRID),
+    }
+
+    if XGB_AVAILABLE:
+        model_specs["XGBoost"] = (
+            XGBClassifier(
+                random_state=42,
+                objective="multi:softprob",
+                num_class=4,
+                eval_metric="mlogloss",
+                n_jobs=GRID_JOBS,
+            ),
+            XGB_PARAM_GRID,
+        )
+
+    tuned_models = {}
+    for name, (base_model, param_grid) in model_specs.items():
+        model, params, cv_score = tune_model(X_train, y_train, base_model, param_grid, multiclass=True)
+        tuned_models[name] = {"model": model, "params": params, "cv_score": cv_score}
+
+    preds = {}
+    for name, info in tuned_models.items():
+        model = info["model"]
+        preds[name] = model.predict(X_test)
+
+    show_df(metrics_table_multiclass(y_test, preds), "Metrics Table (Multiclass)")
+
+    for name, y_pred in preds.items():
+        cm = confusion_matrix(y_test, y_pred, labels=[0, 1, 2, 3])
+        cm_df = pd.DataFrame(
+            cm,
+            index=["Actual_Distinction", "Actual_Pass", "Actual_Fail", "Actual_Withdrawn"],
+            columns=["Pred_Distinction", "Pred_Pass", "Pred_Fail", "Pred_Withdrawn"],
+        )
+        show_df(cm_df, f"Confusion Matrix (Multiclass - {name})")
+        plot_confusion_matrix_multiclass(cm_df, label, name)
+        compare_class_distributions(
+            y_test,
+            y_pred,
+            labels=[0, 1, 2, 3],
+            label_names={0: "Distinction", 1: "Pass", 2: "Fail", 3: "Withdrawn"},
+            title=f"Actual vs Predicted Class Distribution (Multiclass - {name} - {label})",
+        )
 
 
 rfe_results = {}
@@ -685,3 +871,7 @@ df_week10_clean, rfe_results["Week 10"] = run_classification_models(df_week10, "
 df_week25_clean, rfe_results["Week 25"] = run_classification_models(df_week25, "Week 25")
 
 summarize_rfe_features(rfe_results)
+
+run_multiclass_models(df_week4, "Week 4")
+run_multiclass_models(df_week10, "Week 10")
+run_multiclass_models(df_week25, "Week 25")
