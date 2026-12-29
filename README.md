@@ -1,181 +1,99 @@
-# Group-Assignment-FAIDM
+# Student Performance Analytics: Early Warning System
 
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-XGBoost%20%7C%20Optuna-orange)
 
-## Overview
-This project predicts student risk status (At-Risk vs Success) at multiple points in a module (Week 4, Week 10, Week 25). We followed **CRISP-DM** end‑to‑end and implemented a robust, optimized modeling pipeline with **SMOTE**, **feature selection (RFE)**, and multiple supervised classifiers. The goal is early identification of at‑risk students so interventions can occur while there is still time to help.
+An early-warning system that predicts which university students are at risk of failing or withdrawing, using the [Open University Learning Analytics Dataset (OULAD)](https://analyse.kmi.open.ac.uk/open_dataset). Models are trained on the data that would actually be available at **week 4, week 10 and week 25** of a module, so tutors can intervene while there is still time to help.
 
----
+Built as a group project for the *Fundamentals of Artificial Intelligence and Data Mining* module (WM9QG-15), following CRISP-DM end to end.
 
-# Process Checklist (Assignment Steps)
-This section maps directly to the required steps and confirms where each is implemented.
+## Results
 
-1. **Read the data into software (Pandas)**  
-   Implemented in `classification_model.py` (loads `master_week4/10/25.csv`).
+### At-risk classification (Fail or Withdrawn vs. Pass or Distinction)
 
-2. **Complete transformations / cleaning**  
-   Implemented in `feature_engineering_pipeline.py` (feature generation + time masking).  
-   Final cleaning in `classification_model.py` (`dataset_summary` and `dropna/duplicates`).
+Test-set performance of the best model at each checkpoint:
 
-3. **Feature engineering**  
-   Implemented in `feature_engineering_pipeline.py` (VLE engagement, assessment stats, trends, ratios).
+| Checkpoint | Best model | ROC-AUC | Accuracy | At-risk recall | At-risk F1 |
+|---|---|---:|---:|---:|---:|
+| Week 4 | Random Forest | 0.84 | 0.77 | 0.47 | 0.56 |
+| Week 10 | Random Forest | 0.90 | 0.82 | 0.60 | 0.67 |
+| Week 25 | Random Forest | 0.94 | 0.89 | 0.73 | 0.81 |
 
-4. **Separate target (Y) from features (Xs)**  
-   Implemented in `classification_model.py` (creates `risk_target` and drops `final_result/final_score/risk_target`).
+Random Forest and XGBoost were the strongest of the six models compared (KNN, Logistic Regression, Decision Tree, Gaussian Naive Bayes, Random Forest, XGBoost). Prediction quality rises steadily as more weeks of engagement data become available. Each student also receives a risk probability and a triage tier (*Safe*, *Monitor* or *High Priority*) for tutors.
 
-5. **Split data into training and test**  
-   Implemented in `classification_model.py` (stratified train/test split).
+### Final score regression
 
-6. **Select algorithms to run on training data**  
-   Implemented in `classification_model.py` (KNN, Logistic Regression, Decision Tree, Random Forest, GaussianNB, XGBoost if available).
+A gradient boosting regressor, tuned with Optuna, predicts the weighted final assessment score (0–100):
 
-7. **Optimise hyperparameters**  
-   Implemented in `classification_model.py` (GridSearchCV with CV).
+| Checkpoint | MAE | RMSE | R² |
+|---|---:|---:|---:|
+| Week 4 | 8.5 | 12.4 | 0.68 |
+| Week 10 | 6.0 | 10.0 | 0.79 |
+| Week 25 | 3.2 | 5.5 | 0.94 |
 
-8. **Run algorithm(s) on training data**  
-   Implemented via `GridSearchCV` and fitted pipelines.
+![Predicted vs. actual final score at week 25](supervised_regression/week25_model/predicted_vs_actual.png)
 
-9. **Select the best model (best scoring model)**  
-   Achieved by comparing evaluation metrics across models (metrics table + confusion matrices).
+## Approach
 
-10. **Predict test data and evaluate score**  
-    Implemented in `classification_model.py` (test predictions + metrics + confusion matrices).
+- **Data preparation:** cleaning and merging the seven OULAD tables (student info, registrations, assessments, VLE interactions), followed by stratified sampling
+- **Leakage control:** every feature is time-masked to the checkpoint (day 30, 70 or 175), and outcome-derived columns are removed before training
+- **Feature engineering:** VLE click activity and trends, assessment statistics, submission behaviour, engagement ratios and registration timing
+- **Classification:** SMOTE inside the pipeline for class imbalance, RFE for interpretable feature selection, and stratified cross-validated grid search
+- **Regression:** Linear, Random Forest and Gradient Boosting regressors with Optuna tuning, permutation feature importance and residual analysis
+- **Clustering:** K-Means, DBSCAN and hierarchical clustering to profile groups of students by engagement
 
----
+The full methodology and evaluation write-up is in [`final_report.md`](final_report.md) and [`docs/methodology.md`](docs/methodology.md). The presentation slides are in [`docs/presentation.pdf`](docs/presentation.pdf).
 
-# LO1 — CRISP‑DM Methodology (Comprehensive and Practical)
+## Getting started
 
-## 1. Business Understanding
-**Objective:** Identify students who are likely to Fail or Withdraw early (At‑Risk) so the institution can intervene.  
-**Why it matters:** Early detection improves retention and outcomes.  
-**Success criteria:** Predictive performance (accuracy/precision/recall/F1), interpretability, and leakage‑free early‑week predictions.
-
-## 2. Data Understanding
-**Datasets:** OULAD (studentInfo, studentVle, studentAssess, studentReg, assessments metadata).  
-**Targets:**
-- `final_result` (categorical outcome)
-- `risk_target` = 1 if Fail/Withdrawn, else 0
-- `final_score` computed from weighted assessments (used only for analysis, not as features)
-
-**Exploratory findings:**
-- Class imbalance: ~68% Success, ~32% At‑Risk.
-- Engagement metrics (clicks, activity, submissions) separate outcomes strongly.
-
-## 3. Data Preparation
-**Key actions:**
-- **Time masking:** Features only use events before a cut‑off (Week 4 = Day 30, Week 10 = Day 70, Week 25 = Day 175). This prevents future leakage.
-- **Feature engineering:** VLE engagement, assessment statistics, activity trends, ratios, and registration info.
-- **Target engineering:**
-  - Binary `risk_target` from `final_result`.
-  - `final_score` computed for analysis but **explicitly removed from model features**.
-- **One‑hot encoding** for categorical variables (gender, region, module, etc.).
-
-**Leakage controls:**
-- `final_score`, `final_result`, and `risk_target` are dropped from features before training.
-- Week‑specific datasets use only data available up to that week.
-
-## 4. Modeling
-We implemented a **supervised multi‑model pipeline** for comparison:
-- KNN
-- Logistic Regression
-- Decision Tree
-- Random Forest
-- Gaussian Naive Bayes
-- XGBoost (if installed)
-
-**Why these models:**
-- Baselines (Logistic, NB)
-- Interpretable rule‑based model (Decision Tree)
-- Strong ensemble (Random Forest)
-- Powerful gradient‑boosted model (XGBoost)
-
-**Feature selection:**
-- **RFE (Recursive Feature Elimination)** with logistic regression to identify top predictors while preserving original feature names.
-
-**Class imbalance handling:**
-- **SMOTE** is used inside the pipeline to balance At‑Risk and Success classes during training.
-
-## 5. Evaluation
-We report:
-- Accuracy
-- Precision (At‑Risk)
-- Recall (At‑Risk)
-- F1 (At‑Risk)
-- Confusion matrices
-
-We evaluate on **separate test splits** for Week 4, Week 10, Week 25. Performance improves as more weeks of behavior data become available.
-
-## 6. Deployment / Presentation
-Outputs include:
-- Metrics tables per week
-- Confusion matrices
-- RFE feature rankings
-- Interpretation summary
-
-The pipeline is reproducible using `classification_model.py` and master datasets generated by `feature_engineering_pipeline.py`.
-
----
-
-# LO4 — Robust, Efficient, Optimized AI Solution
-
-## Design and Collaboration Choices
-- **Pipeline‑based design** ensures reproducibility and prevents leakage.
-- Modular code: feature engineering separated from modeling for traceability.
-- Configurable options (`USE_SMOTE`, `FEATURE_K_OPTIONS`, CV splits, grids) for iterative tuning.
-
-## Robustness
-- **Strict time masking** for early‑week predictions.
-- **Train/test stratification** maintains class proportions.
-- **Cross‑validated grid search** for stable parameter selection.
-- **RFE** to highlight stable predictors across weeks.
-
-## Efficiency
-- Vectorized feature engineering (`groupby`, `agg`) instead of loops.
-- Reduced grid sizes and parallel jobs (`GRID_JOBS = -1`) to speed training.
-
-## Optimized Methods Justified
-### SMOTE
-- **Why:** At‑Risk minority class is underrepresented.
-- **Benefit:** Prevents model bias toward predicting Success only.
-- **Trade‑off:** Can reduce precision if over‑used; kept because recall of At‑Risk is critical in educational intervention.
-
-### RFE
-- **Why:** PCA hides meaning; RFE keeps feature names.
-- **Benefit:** Improves interpretability and reduces noise while keeping original variables.
-
-### Model Selection
-- **Random Forest** often yields the best balance of accuracy and at‑risk F1.
-- **Logistic Regression** provides a strong, interpretable baseline.
-- **Naive Bayes** is included for comparison simplicity.
-- **XGBoost** provides high potential performance when environment supports it.
-
----
-
-# Interpretation Summary (Plain Language)
-- **Week 4** models are weaker because less data exists; predictions improve by Week 10 and Week 25.
-- **Engagement & assessment behavior** (clicks, score trends, submissions) consistently predict risk status.
-- **Random Forest and XGBoost** (when available) typically produce the strongest accuracy and F1.
-
----
-
-# Leakage Audit (Key Points)
-- `final_score` removed from features before training.
-- All VLE/assessment features are time‑masked to the week cutoff.
-- Outputs are based only on data available at that timepoint.
-
----
-
-# Reproducibility
-Run:
-```
-/opt/anaconda3/bin/python final_training_data/classification_model.py
+```bash
+git clone https://github.com/adithinrajesh/Student-performance-analytics-system.git
+cd Student-performance-analytics-system
 ```
 
-To regenerate master datasets:
-```
-/opt/anaconda3/bin/python feature_engineering_pipeline.py
+```bash
+pip install -r requirements.txt
 ```
 
----
+Rebuild the time-masked master datasets (already included in `master_datasets/`):
 
-# Conclusion
-This project demonstrates a full **CRISP‑DM data mining pipeline**, from understanding and preparation through modeling and evaluation. The approach is robust (time‑masked, leakage‑aware), optimized (SMOTE, RFE, tuned models), and interpretable. It satisfies:
+```bash
+python feature_engineering_pipeline.py
+```
+
+Train and evaluate the classifiers:
+
+```bash
+python final_training_data/classification_model.py
+```
+
+Train the regression models:
+
+```bash
+python supervised_regression/regression_code.py
+```
+
+## Repository structure
+
+```text
+data/                         Raw and preprocessed OULAD tables
+data_preparation/             Cleaning scripts and notebooks for each table
+feature_engineering_pipeline.py  Builds time-masked datasets for each checkpoint
+master_datasets/              Model-ready datasets (week 4, 10, 25 and clustering)
+final_training_data/          Classification pipeline
+results/                      Per-student risk reports for each model and week
+supervised_regression/        Regression pipeline, saved models and diagnostic plots
+clustering/                   K-Means, DBSCAN and hierarchical clustering notebooks
+docs/                         Methodology notes and presentation slides
+final_report.md               Project report
+```
+
+## Team
+
+Group 4: Adithi Rajesh, Saad Zain, Ibrar Ahmed, Umur Ata Ugurer, Gawin Lohaburananont, Anojan Sabaratnam and Sadeesha Ranasinghe.
+
+The original group repository is [sadeekgr/Group-Assignment-FAIDM](https://github.com/sadeekgr/Group-Assignment-FAIDM).
+
+## Tech stack
+
+Python · pandas · scikit-learn · imbalanced-learn (SMOTE) · XGBoost · Optuna · Matplotlib · Seaborn · Jupyter

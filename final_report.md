@@ -166,12 +166,12 @@ The pipeline is reproducible using `classification_model.py` and master datasets
 # Reproducibility
 Run:
 ```
-/opt/anaconda3/bin/python final_training_data/classification_model.py
+python final_training_data/classification_model.py
 ```
 
 To regenerate master datasets:
 ```
-/opt/anaconda3/bin/python feature_engineering_pipeline.py
+python feature_engineering_pipeline.py
 ```
 
 ---
