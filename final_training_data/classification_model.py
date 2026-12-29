@@ -1,7 +1,6 @@
 from pathlib import Path
 import os
 import re
-import subprocess
 import sys
 
 import pandas as pd
@@ -46,30 +45,14 @@ try:
 except Exception:
     IMB_AVAILABLE = False
 
-def ensure_xgboost():
-    try:
-        from xgboost import XGBClassifier  # type: ignore
-        return XGBClassifier, True
-    except Exception:
-        pass
+try:
+    from xgboost import XGBClassifier  # type: ignore
+    XGB_AVAILABLE = True
+except Exception:
+    # XGBoost is optional; install it with `pip install xgboost` to include it in the comparison
+    XGBClassifier = None
+    XGB_AVAILABLE = False
 
-    # Try to install into the current interpreter.
-    try:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "xgboost"])
-        from xgboost import XGBClassifier  # type: ignore
-        return XGBClassifier, True
-    except Exception:
-        pass
-
-    # Fallback to conda python if present.
-    conda_python = "/opt/anaconda3/bin/python"
-    if os.path.exists(conda_python) and os.path.realpath(sys.executable) != os.path.realpath(conda_python):
-        os.execv(conda_python, [conda_python, *sys.argv])
-
-    return None, False
-
-
-XGBClassifier, XGB_AVAILABLE = ensure_xgboost()
 
 try:
     from IPython.display import display  # type: ignore

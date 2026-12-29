@@ -7,18 +7,20 @@ import sys
 # CONFIGURATION
 # ==========================================
 # 1. Define Paths (Adjust 'data' to where your files actually are)
-DATA_FOLDER = 'preprocessed_data' 
+DATA_FOLDER = 'preprocessed_data'
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PREPROCESSED_DIR = os.path.join(REPO_ROOT, 'data', DATA_FOLDER)
 
 # We look for the files. If not found, we warn you.
 files = {
-    'info': '/Users/saadzain/Group-Assignment-FAIDM/data/preprocessed_data/studentInfo_preprocessed.csv',  # <--- THE NEW ONE YOU UPLOADED
-    'vle': '/Users/saadzain/Group-Assignment-FAIDM/data/preprocessed_data/studentVle_preprocessed.csv', # <--- YOUR LOCAL BIG FILE
-    'assess': '/Users/saadzain/Group-Assignment-FAIDM/data/preprocessed_data/studentAssessment_preprocessed.csv',
-    'reg': '/Users/saadzain/Group-Assignment-FAIDM/data/preprocessed_data/studentRegistration_preprocessed.csv'
+    'info': os.path.join(PREPROCESSED_DIR, 'studentInfo_preprocessed.csv'),
+    'vle': os.path.join(PREPROCESSED_DIR, 'studentVle_preprocessed.csv'),
+    'assess': os.path.join(PREPROCESSED_DIR, 'studentAssessment_preprocessed.csv'),
+    'reg': os.path.join(PREPROCESSED_DIR, 'studentRegistration_preprocessed.csv')
 }
 
 # 2. Output Directory
-output_dir = '/Users/saadzain/Group-Assignment-FAIDM/data/preprocessed_data/sampled_preprocessed_data'
+output_dir = os.path.join(PREPROCESSED_DIR, 'sampled_preprocessed_data')
 os.makedirs(output_dir, exist_ok=True)
 
 # 3. Sampling Rate 
